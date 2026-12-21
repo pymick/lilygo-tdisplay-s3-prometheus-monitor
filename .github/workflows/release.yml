@@ -3,6 +3,8 @@
 #   git tag v1.5.0
 #   git push origin v1.5.0
 #
+# 0. runs the unit tests and static analysis (job "checks", read-only, on
+#    its own runner: nothing it downloads runs next to the release token),
 # 1. checks that the tag matches FW_VERSION in firmware/settings.h,
 # 2. builds the generic firmware (user_config.h is never in the repository),
 # 3. creates the GitHub Release: factory.bin and firmware.bin, with the notes
@@ -37,7 +39,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Tests and static analysis as in build.yml, so a tag can't release code that fails them
+  # (the tag may be pushed before the build of that commit has finished).
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install PlatformIO
+        run: pip install --require-hashes -r .github/requirements-pio.txt
+
+      - name: Unit tests
+        env:
+          PLATFORMIO_BUILD_FLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+        run: pio test -e native
+
+      - name: Static analysis
+        run: pio check -e t-display-s3 --fail-on-defect=high
+
   release:
+    needs: checks
     runs-on: ubuntu-latest
     permissions:
       contents: write                       # create the release

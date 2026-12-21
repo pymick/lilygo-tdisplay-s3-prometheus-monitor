@@ -5,24 +5,20 @@
 #include "net.h"
 #include "portal.h"
 #include "webcfg.h"
+#include "logic/improv_proto.h"
 
 namespace {
 
-// Packet: "IMPROV", version 1, type, length, data, checksum (sum of all
-// bytes before it), then '\n' on the way out (as ESPHome does: keeps the
-// serial log readable).
-const uint8_t VERSION = 1;
-enum : uint8_t { TYPE_STATE = 0x01, TYPE_ERROR = 0x02, TYPE_RPC = 0x03, TYPE_RESULT = 0x04 };
+// Packets are found and checked in logic/improv_proto.*. Outgoing ones end
+// with '\n' (as ESPHome does: keeps the serial log readable).
+using namespace improv_proto;
 enum : uint8_t { STATE_READY = 0x02, STATE_PROVISIONING = 0x03, STATE_PROVISIONED = 0x04 };
 enum : uint8_t { ERR_NONE = 0x00, ERR_INVALID = 0x01, ERR_UNKNOWN_CMD = 0x02, ERR_NO_CONNECT = 0x03 };
-enum : uint8_t { CMD_WIFI = 0x01, CMD_STATE = 0x02, CMD_INFO = 0x03, CMD_SCAN = 0x04 };
 
 const char HEADER[] = "IMPROV";
 const uint32_t JOIN_TIMEOUT_MS = 20000;   // ESP Web Tools waits longer than this
 
-uint8_t s_rx[9 + 255 + 1];                // one incoming packet
-size_t s_rxPos = 0;
-uint32_t s_rxAt = 0;
+Framer s_frame;                           // the incoming packet
 
 bool s_joining = false;
 uint32_t s_joinAt = 0;
@@ -144,41 +140,23 @@ void sendScan(int n) {
 // ---- receiving -------------------------------------------------------------------
 
 void handle(const uint8_t* p, size_t total) {
-  const uint8_t len = p[8];
-  uint8_t sum = 0;
-  for (size_t i = 0; i < total - 1; i++) sum += p[i];
-  if (sum != p[total - 1] || p[6] != VERSION) {
+  uint8_t cmd = 0;
+  const Result r = parse(p, total, cmd, s_ssid, s_pass);
+  if (r == Result::Ignore) return;
+  if (r == Result::Invalid) {
     sendError(ERR_INVALID);
     return;
   }
-  if (p[7] != TYPE_RPC) return;                     // only commands come this way
-  const uint8_t* d = p + 9;
-  if (len < 2 || d[1] + 2 > len) {
-    sendError(ERR_INVALID);
-    return;
-  }
-  const uint8_t cmd = d[0], dlen = d[1];
-  const uint8_t* a = d + 2;
   sendError(ERR_NONE);
+  if (r == Result::BadWifi) {
+    sendError(ERR_INVALID);
+    return;
+  }
 
   switch (cmd) {
-    case CMD_WIFI: {                                // ssid length, ssid, password length, password
-      if (dlen < 2 || a[0] == 0 || a[0] > 32 || 1 + a[0] + 1 > dlen) {
-        sendError(ERR_INVALID);
-        return;
-      }
-      const uint8_t sl = a[0], pl = a[1 + sl];
-      if (pl > 64 || 2 + sl + pl > dlen) {
-        sendError(ERR_INVALID);
-        return;
-      }
-      memcpy(s_ssid, a + 1, sl);
-      s_ssid[sl] = '\0';
-      memcpy(s_pass, a + 2 + sl, pl);
-      s_pass[pl] = '\0';
+    case CMD_WIFI:                                  // s_ssid and s_pass are set
       startJoin();
       return;
-    }
     case CMD_STATE:
       sendState(currentState());
       if (currentState() == STATE_PROVISIONED) sendPageAddress(CMD_STATE);
@@ -207,30 +185,10 @@ void handle(const uint8_t* p, size_t total) {
 namespace improv {
 
 size_t feed(uint8_t c, uint8_t* pass) {
-  const uint32_t now = millis();
-  if (s_rxPos && now - s_rxAt > 1000) s_rxPos = 0;  // half a packet, then silence: drop it
-  s_rxAt = now;
-
-  if (s_rxPos < 6) {                                // still matching "IMPROV"
-    if (c == (uint8_t)HEADER[s_rxPos]) {
-      s_rx[s_rxPos++] = c;
-      return 0;
-    }
-    size_t n = s_rxPos;                             // not a packet: give the bytes back
-    memcpy(pass, s_rx, n);
-    s_rxPos = 0;
-    if (c == (uint8_t)HEADER[0]) s_rx[s_rxPos++] = c;
-    else pass[n++] = c;
-    return n;
-  }
-  s_rx[s_rxPos++] = c;
-  if (s_rxPos < 9) return 0;
-  const size_t total = 9 + s_rx[8] + 1;
-  if (s_rxPos == total) {
-    s_rxPos = 0;
-    handle(s_rx, total);
-  }
-  return 0;
+  size_t packet = 0;
+  const size_t n = improv_proto::feed(s_frame, c, millis(), pass, packet);
+  if (packet) handle(s_frame.rx, packet);
+  return n;
 }
 
 void loop() {

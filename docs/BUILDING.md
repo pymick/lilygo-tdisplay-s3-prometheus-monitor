@@ -26,13 +26,16 @@ firmware/                 the firmware (PlatformIO src_dir)
   ui.cpp/.h               screens (sprite in PSRAM, pushed in one go)
   night_savers.h          the night animations
   buttons.cpp/.h          debounced short / long press
+  logic/                  pure code without Arduino (versions, names, node map,
+                          colours, Improv packets): also builds on a computer
+test/                     unit tests for firmware/logic/ (pio test -e native)
 scripts/
   merge_bin.py            build step: factory.bin, installer files, update.json
   make_roots.py           writes firmware/update_roots.h
 deploy/                   server side: Docker Compose, Kubernetes (Helm / Flux)
 web/index.html            browser installer page (GitHub Pages, ESP Web Tools)
 imgs/                     pictures for the README
-platformio.ini            board settings, pinned core and libraries, OTA env
+platformio.ini            board settings, pinned core and libraries, OTA and test envs
 ```
 
 ## Building with PlatformIO
@@ -74,6 +77,31 @@ builds at once in the same project fail with odd errors.
 On Windows, keep the project in a short path (for example `C:\src\...`). The
 compiler fails with `CreateProcess: No such file or directory` when paths get
 longer than 260 characters.
+
+## Tests and checks
+
+CI ([`build.yml`](../.github/workflows/build.yml)) runs these on every push
+and pull request, and the release workflow runs the first two before it
+builds. They also work locally:
+
+```
+pio test -e native                          # unit tests, on this computer
+pio check --fail-on-defect=high             # static analysis (cppcheck), firmware/ only
+```
+
+- **Unit tests** cover `firmware/logic/`: version comparison, node map and
+  colour parsing, machine names, and the Improv packet reader (with a
+  random-input run). Code there must not include Arduino or ESP-IDF headers;
+  keep the Arduino side (`String`, `Serial`, Wi-Fi) in the module that calls
+  it. `pio test` needs a C++ compiler on the PATH: gcc or clang (Linux,
+  macOS with the Xcode command line tools, Windows with
+  [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw) or MinGW-w64). CI
+  adds AddressSanitizer and UndefinedBehaviorSanitizer.
+- **Warnings:** `firmware/` builds with `-Wall -Wextra`. CI adds `-Werror`,
+  so a new warning fails the build there, not on your machine.
+- **Static analysis:** fails on defects of severity *high*. The *low*
+  findings (mostly "function is never used", because cppcheck looks at one
+  file at a time) don't fail it.
 
 ## Build-time defaults (`user_config.h`)
 

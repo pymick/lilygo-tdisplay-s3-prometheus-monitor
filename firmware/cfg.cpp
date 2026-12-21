@@ -1,6 +1,7 @@
 #include "cfg.h"
 #include <Preferences.h>
 #include <stddef.h>
+#include "logic/names.h"
 
 Config cfg;
 
@@ -144,41 +145,10 @@ String trimmed(const char* s) {
 
 // "192.168.1.10:9100=router, 192.168.1.21:9100=pve-01"
 bool parseNodeMap(const char* text, Config& c, String& err) {
-  c.nodeMapCount = 0;
-  String s = trimmed(text);
-  int start = 0;
-  while (start < (int)s.length()) {
-    int end = s.indexOf(',', start);
-    if (end < 0) end = s.length();
-    String item = s.substring(start, end);
-    item.trim();
-    start = end + 1;
-    if (!item.length()) continue;
-    const int eq = item.indexOf('=');
-    if (eq <= 0) {
-      err = "expected instance=name, got \"" + item + "\"";
-      return false;
-    }
-    String inst = item.substring(0, eq), name = item.substring(eq + 1);
-    inst.trim();
-    name.trim();
-    if (!name.length()) {
-      err = "empty name for " + inst;
-      return false;
-    }
-    if (inst.length() >= sizeof(NodeAliasEntry::instance) || name.length() >= sizeof(NodeAliasEntry::name)) {
-      err = "too long: " + item;
-      return false;
-    }
-    if (c.nodeMapCount >= MAX_NODES) {
-      err = "more than " + String(MAX_NODES) + " nodes";
-      return false;
-    }
-    NodeAliasEntry& e = c.nodeMap[c.nodeMapCount++];
-    copyText(e.instance, sizeof(e.instance), inst.c_str());
-    copyText(e.name, sizeof(e.name), name.c_str());
-  }
-  return true;
+  char why[160];
+  if (logic::parseNodeMap(text, c.nodeMap, MAX_NODES, c.nodeMapCount, why, sizeof(why))) return true;
+  err = why;
+  return false;
 }
 
 bool parseBool(const String& s, bool& out) {
@@ -190,18 +160,10 @@ bool parseBool(const String& s, bool& out) {
 }
 
 // "#c0ff00", "C0FF00" or "0xc0ff00" -> "#c0ff00"
-bool parseColor(String v, char* out, size_t size, String& err) {
-  if (v.startsWith("#")) v.remove(0, 1);
-  else if (v.startsWith("0x") || v.startsWith("0X")) v.remove(0, 2);
-  bool ok = v.length() == 6;
-  for (size_t i = 0; ok && i < v.length(); i++) ok = isxdigit((unsigned char)v[i]);
-  if (!ok) {
-    err = "expected a colour like #c0ff00";
-    return false;
-  }
-  v.toLowerCase();
-  copyText(out, size, ("#" + v).c_str());
-  return true;
+bool parseColor(const String& v, char* out, size_t size, String& err) {
+  if (logic::parseColor(v.c_str(), out, size)) return true;
+  err = "expected a colour like #c0ff00";
+  return false;
 }
 
 // Parse `text` into the field of `c`. Returns false (and why) if invalid.
@@ -220,7 +182,8 @@ bool apply(const Def& d, const char* text, Config& c, String& err) {
           return false;
         }
       }
-      // fall through: stored as text
+      // stored as text, like Text:
+      // fall through
     case Type::Text:
     case Type::Secret:
       if (strcmp(d.f.key, "accent") == 0) return parseColor(v, reinterpret_cast<char*>(p), d.size, err);

@@ -14,6 +14,7 @@
 #include "ui.h"
 #include "webcfg.h"
 #include "update_roots.h"
+#include "logic/text.h"
 
 // The core marks a new firmware as good right at boot unless this says
 // "later". Then fwupdate::loop() decides (see fwupdate.h).
@@ -283,7 +284,7 @@ Latest check() {
   r.version = version;
   r.notes = doc["notes"] | "";
   r.size = size;
-  r.newer = compareVersions(version, FW_VERSION) > 0;
+  r.newer = logic::compareVersions(version, FW_VERSION) > 0;
 
   s_found.newer = r.newer;
   strlcpy(s_found.version, version, sizeof(s_found.version));
@@ -312,20 +313,5 @@ bool install(String& err) {
 
 const char* lastError() { return s_lastErr; }
 const char* rolledBack() { return s_rolledBack; }
-
-// "1.10.0" > "1.9.2" > "1.9.2-beta.1"
-int compareVersions(const char* a, const char* b) {
-  for (int i = 0; i < 3; i++) {
-    char* ea;
-    char* eb;
-    const long na = strtol(a, &ea, 10), nb = strtol(b, &eb, 10);
-    if (na != nb) return na < nb ? -1 : 1;
-    a = *ea == '.' ? ea + 1 : ea;
-    b = *eb == '.' ? eb + 1 : eb;
-  }
-  const bool preA = *a == '-', preB = *b == '-';
-  if (preA != preB) return preA ? -1 : 1;
-  return strcmp(a, b) < 0 ? -1 : strcmp(a, b) > 0 ? 1 : 0;
-}
 
 }  // namespace fwupdate

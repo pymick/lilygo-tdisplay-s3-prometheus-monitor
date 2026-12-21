@@ -451,7 +451,7 @@ bool drawTrouble(const Model& m) {
     }
     col = COLOR_WARN;
   } else if (m.prom == PromState::Offline) {
-    char when[24];
+    char when[32];                       // "last " + 15 + " ago"
     if (m.promLastOkMs == 0) {
       strlcpy(when, "no data yet", sizeof(when));
     } else if (m.promLastOkEpoch > 0) {

@@ -14,11 +14,7 @@
 #pragma once
 #include <Arduino.h>
 #include "settings.h"
-
-struct NodeAliasEntry {
-  char instance[64];   // Prometheus `instance` label ("ip:port" or "ip")
-  char name[24];       // friendly name shown on screen
-};
+#include "logic/names.h"   // NodeAliasEntry
 
 struct Config {
   // Network

@@ -1,8 +1,12 @@
-# Builds the firmware with PlatformIO on every push and pull request.
-# 1. without user_config.h: the generic firmware, set up on the device
+# Checks and builds the firmware with PlatformIO on every push and pull request.
+# 1. unit tests for firmware/logic/ on the runner (test/, [env:native]),
+#    with AddressSanitizer and UndefinedBehaviorSanitizer,
+# 2. without user_config.h: the generic firmware, set up on the device
 #    (from the phone). These binaries are uploaded as a build artifact.
 #    Releases are made by release.yml, from a version tag.
-# 2. with firmware/user_config.example.h, to check that the template still compiles.
+# 3. with firmware/user_config.example.h, to check that the template still compiles,
+# 4. static analysis (cppcheck): fails on defects of severity high.
+# Compiler warnings in firmware/ fail the build here (-Werror), not locally.
 name: Build firmware
 
 on:
@@ -39,18 +43,30 @@ jobs:
       - name: Install PlatformIO
         run: pip install --require-hashes -r .github/requirements-pio.txt
 
+      - name: Unit tests
+        env:
+          PLATFORMIO_BUILD_FLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+        run: pio test -e native
+
       # The generic firmware comes first and is copied aside: the second
       # build reuses the build folder and would overwrite it.
       - name: Build the generic firmware
+        env:
+          PLATFORMIO_BUILD_SRC_FLAGS: -Werror
         run: |
           pio run -e t-display-s3
           mkdir dist
           cp .pio/build/t-display-s3/firmware.bin .pio/build/t-display-s3/factory.bin dist/
 
       - name: Check that the example config compiles
+        env:
+          PLATFORMIO_BUILD_SRC_FLAGS: -Werror
         run: |
           cp firmware/user_config.example.h firmware/user_config.h
           pio run -e t-display-s3
+
+      - name: Static analysis
+        run: pio check -e t-display-s3 --fail-on-defect=high
 
       - name: Firmware version
         id: version

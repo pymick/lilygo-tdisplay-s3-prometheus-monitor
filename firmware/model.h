@@ -56,7 +56,6 @@ void removeAt(int idx);
 // ("worker-01.lan" -> "worker-01"). Empty = back to the IP. Machines in the
 // node map keep their name. true if the shown name changed (list re-sorted).
 bool setHostname(const char* instance, const char* host);
-void shortHostname(const char* host, char* out, size_t size);
 void observe(Node& n, bool reachable, uint32_t nowMs);  // feed one up/down check
 
 bool anyUnackedDown();             // should the alert screen be shown?

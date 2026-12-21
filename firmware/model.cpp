@@ -3,6 +3,7 @@
 #include <Preferences.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
+#include "logic/names.h"
 
 namespace {
 
@@ -11,22 +12,8 @@ SemaphoreHandle_t s_mutex = nullptr;
 String s_savedList;                       // last list written to NVS
 
 
-// "192.168.1.10" in the node map matches instance "192.168.1.10:9100"
-bool aliasMatches(const char* alias, const char* instance) {
-  if (!alias) return false;
-  if (strcmp(alias, instance) == 0) return true;
-  if (strchr(alias, ':')) return false;
-  size_t n = strlen(alias);
-  return strncmp(alias, instance, n) == 0 && instance[n] == ':';
-}
-
-// Name without a node map entry or hostname: the host part of the instance
-// ("192.168.1.10:9100" -> "192.168.1.10")
-void defaultName(const char* instance, char* out, size_t size) {
-  strlcpy(out, instance, size);
-  char* colon = strrchr(out, ':');
-  if (colon && !strchr(out, ']')) *colon = '\0';
-}
+using logic::aliasMatches;
+using logic::defaultName;
 
 int sortKey(const Node& n) { return n.rackPos >= 0 ? n.rackPos : 10000; }
 
@@ -142,22 +129,13 @@ int ensure(const char* instance) {
   return find(instance);
 }
 
-void shortHostname(const char* host, char* out, size_t size) {
-  strlcpy(out, host, size);
-  bool ip = true;                        // an IPv4 address stays whole
-  for (const char* p = out; *p; p++)
-    if (!isdigit((unsigned char)*p) && *p != '.') ip = false;
-  char* dot = strchr(out, '.');
-  if (!ip && dot && dot != out) *dot = '\0';
-}
-
 bool setHostname(const char* instance, const char* host) {
   const int idx = find(instance);
   if (idx < 0) return false;
   Node& n = s_model.nodes[idx];
   if (n.rackPos >= 0) return false;      // named in the node map: that name wins
   char name[sizeof(n.name)];
-  if (host && host[0]) shortHostname(host, name, sizeof(name));
+  if (host && host[0]) logic::shortHostname(host, name, sizeof(name));
   else defaultName(instance, name, sizeof(name));
   if (strcmp(n.name, name) == 0) return false;
   LOGF("[model] %s is now shown as \"%s\"\n", instance, name);

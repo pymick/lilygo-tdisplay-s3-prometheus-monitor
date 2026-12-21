@@ -32,6 +32,7 @@
 #include "cfg.h"
 #include "model.h"
 #include "net.h"
+#include "logic/names.h"
 
 namespace {
 
@@ -422,7 +423,7 @@ bool namesCycle() {
     const char* inst = res["metric"]["instance"] | "";
     if (!inst[0] || count >= MAX_SAMPLES) continue;
     strlcpy(names[count].instance, inst, sizeof(names[count].instance));
-    model::shortHostname(res["metric"]["nodename"] | "", names[count].name, sizeof(names[count].name));
+    logic::shortHostname(res["metric"]["nodename"] | "", names[count].name, sizeof(names[count].name));
     count++;
   }
 
