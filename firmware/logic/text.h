@@ -1,4 +1,4 @@
-// Pure logic: no Arduino, no ESP-IDF, no globals. Everything in firmware/logic/
+// Pure logic: no Arduino, no ESP-IDF (mbedtls is fine), no globals. Everything in firmware/logic/
 // also builds on the computer, where test/ checks it (pio test -e native).
 #pragma once
 #include <stddef.h>

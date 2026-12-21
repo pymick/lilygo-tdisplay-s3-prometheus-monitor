@@ -1,0 +1,2 @@
+# Shell scripts keep LF on Windows too (Git Bash fails on CRLF)
+*.sh text eol=lf

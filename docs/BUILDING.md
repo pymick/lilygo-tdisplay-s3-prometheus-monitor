@@ -87,16 +87,26 @@ builds. They also work locally:
 ```
 pio test -e native                          # unit tests, on this computer
 pio check --fail-on-defect=high             # static analysis (cppcheck), firmware/ only
+pio test -e device-test                     # signature tests on the display (USB), not in CI
 ```
 
 - **Unit tests** cover `firmware/logic/`: version comparison, node map and
-  colour parsing, machine names, and the Improv packet reader (with a
-  random-input run). Code there must not include Arduino or ESP-IDF headers;
-  keep the Arduino side (`String`, `Serial`, Wi-Fi) in the module that calls
-  it. `pio test` needs a C++ compiler on the PATH: gcc or clang (Linux,
-  macOS with the Xcode command line tools, Windows with
-  [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw) or MinGW-w64). CI
-  adds AddressSanitizer and UndefinedBehaviorSanitizer.
+  colour parsing, machine names, the Improv packet reader (with a
+  random-input run) and the update signature check. Code there must not
+  include Arduino or ESP-IDF headers (mbedtls is fine); keep the Arduino side
+  (`String`, `Serial`, Wi-Fi) in the module that calls it. `pio test` needs a
+  C++ compiler on the PATH: gcc or clang (Linux, macOS with the Xcode command
+  line tools, Windows with [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw)
+  or MinGW-w64). CI adds AddressSanitizer and UndefinedBehaviorSanitizer.
+- **mbedtls:** the first `pio test -e native` downloads mbedtls 2.28.4, the
+  version in the display's Arduino core, from GitHub into `.pio/native-libs/`
+  and checks its SHA-256 ([`scripts/native_mbedtls.py`](../scripts/native_mbedtls.py)).
+- **Signature vectors:** `test/test_sig/vectors.h` holds public keys and
+  signatures made with openssl by `test/test_sig/make_vectors.sh` (throwaway
+  keys, never the release keys). `pio test -e device-test` runs the same
+  tests on the display, where mbedtls uses the chip's SHA and bignum
+  hardware. It replaces the firmware: flash it again afterwards (settings
+  are kept).
 - **Warnings:** `firmware/` builds with `-Wall -Wextra`. CI adds `-Werror`,
   so a new warning fails the build there, not on your machine.
 - **Static analysis:** fails on defects of severity *high*. The *low*
