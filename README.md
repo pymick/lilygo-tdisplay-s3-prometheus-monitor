@@ -179,11 +179,15 @@ progress and restarts, in about a minute. Your settings are kept, and the
 page reloads with the new version.
 
 - Only official releases are offered (no pre-releases), and only from this
-  project's release page on GitHub Pages, over HTTPS. The download is checked
-  against its size and MD5 before the display switches to it.
-- A new version has to prove itself. If it crashes, or is not back on Wi-Fi
-  within 5 minutes, the display goes back to the version it had before, and
-  the settings page says so.
+  project's release page on GitHub Pages, over HTTPS. From 1.11.0 on, the
+  display only installs a release signed with the project's key, which is
+  kept offline, never on GitHub. It checks the download against the signed
+  SHA-256 before it switches to it.
+- A new version has to show it works: back on Wi-Fi, an answer from
+  Prometheus and a working check for updates, usually within a minute. If it
+  crashes, hangs or doesn't manage that within 5 minutes, the display goes
+  back to the version it had before, and the settings page says so. Don't
+  save settings during that minute: the restart would go back too.
 - The display needs internet access for this (only the check and the
   download). Without it, update from a computer with the
   [installer page](#install-from-your-browser): it offers **Update**, which
@@ -237,6 +241,8 @@ shows how to narrow that down.
 | The settings page says "closed" | It only opens from the display, for 15 minutes: hold the upper button 5 s, pick Settings and scan the new code. An old bookmark or code doesn't work any more. |
 | The settings page doesn't load | Phone and display must be on the same network (not a guest Wi-Fi, not mobile data). Some routers keep Wi-Fi devices apart ("client isolation" / "AP isolation"): turn it off for this network. |
 | *Check for updates*: "Could not reach GitHub" | The display needs internet access for updates. A firewall or VLAN that keeps it local blocks this: update from a computer with the installer page instead. |
+| *Check for updates*: "not signed" or "wrong signature" | The update information on GitHub doesn't carry a valid signature from the project's key, so the display installs nothing. Try again later; if it stays, please open an issue. |
+| After an update the settings page says the new version "did not show it works" | It crashed, hung, or didn't manage Wi-Fi, an answer from Prometheus and a check for updates within 5 minutes, so the display went back. Check that Prometheus answers and the display can reach GitHub, then install again. The serial log names what was missing. |
 | "MONITORING OFFLINE" but Prometheus runs | Open `http://<prometheus-ip>:9090/api/v1/query?query=up` in a browser. Check the firewall on the Prometheus host. Check that the job on the settings page matches `job_name` in Prometheus. |
 | "No nodes found - check prom_job" | The job on the settings page differs from the job label in Prometheus: `node` for the Docker Compose setup, `node-exporter` for kube-prometheus-stack. See [`deploy/README.md`](deploy/README.md#checking-the-result). |
 | A machine shows twice | A pinned address differs from the `instance` label: compare with the Targets page in Prometheus. |

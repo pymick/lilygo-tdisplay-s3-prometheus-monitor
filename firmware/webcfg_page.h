@@ -374,8 +374,8 @@ function firmwareSection() {
       kb(S.sys.prom) + '.'}), out);
   }
   if (!S.update) return s;                       // updates are off in this build
-  if (S.update.back) out.appendChild(el('p', {class: 'err', text: S.update.back + ' was installed but did not start ' +
-    'properly, so the display went back to ' + S.fw + '.'}));
+  if (S.update.back) out.appendChild(el('p', {class: 'err', text: S.update.back + ' was installed but did not show ' +
+    'it works (Wi-Fi, Prometheus, check for updates), so the display went back to ' + S.fw + '.'}));
   if (S.update.err) out.appendChild(el('p', {class: 'err', text: 'The last update stopped: ' + S.update.err + '.'}));
   var check = el('button', {text: 'Check for updates'});
   s.appendChild(el('p', {}, check));

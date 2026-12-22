@@ -3,6 +3,34 @@
 All notable changes to the firmware. Versions follow `FW_VERSION` in
 `settings.h`; each release on GitHub is tagged `v<version>`.
 
+## 1.11.0-rc.1 - 2026-12-22
+
+**Pre-release**, to test the new release process. Displays don't find it:
+*Check for updates* keeps offering the latest release. Installed by hand,
+its own update check says "not signed" until 1.11.0 is out.
+
+- **Security: updates are signed.** The display only installs an update
+  whose description is signed with the project's key. That key never
+  touches GitHub: whoever got hold of the GitHub account, the release
+  workflow or the update page still couldn't make a display install
+  anything. Before switching, the display checks the download against the
+  signed SHA-256 (until now: size and MD5).
+- **A new version has to show it works** before the display keeps it: back
+  on Wi-Fi, Prometheus answers (if it did before the update) and a check for
+  updates works, so it can always be updated again. If it doesn't manage
+  that within 5 minutes, crashes, or hangs for a minute, the display goes
+  back to the version before, and the settings page says so. Until now,
+  30 seconds on Wi-Fi were enough. A restart in that first minute (saving
+  settings, `reboot`) also goes back, and no other update can be installed
+  on top meanwhile.
+- The *What is new* link on the settings page only ever points to GitHub.
+- Each release lists `SHA256SUMS` for its files, and its build can be
+  traced to this repository with `gh attestation verify`. A release only
+  appears once it is signed.
+- Updating from 1.10.x works as always: **Check for updates** on the
+  settings page. That one update is still checked the old way; every update
+  after it has to be signed.
+
 ## 1.10.1 - 2026-12-19
 
 - **Security:** the display limits each answer from Prometheus to 256 KiB
