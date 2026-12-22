@@ -9,8 +9,10 @@
 #    browser installer (ESP Web Tools, web/index.html). It writes each part at
 #    its own offset, so an update keeps the settings; a fresh install can
 #    still erase everything (the installer asks).
-#    Also update.json: version, size and MD5 of firmware.bin, which the display
-#    reads to update itself from the settings page (fwupdate.cpp).
+#    Also update.json: version, size, MD5 and SHA-256 of firmware.bin, which
+#    the display reads to update itself from the settings page (fwupdate.cpp).
+#    Displays from 1.11.0 on also want "sig", which only the release adds
+#    (scripts/sign_update.sh): an unsigned update.json is refused.
 #
 # firmware.bin stays the file for OTA updates.
 import hashlib
@@ -58,7 +60,8 @@ def write_flasher(env, images, build_dir):
         "version": fw_version(env),
         "file": os.path.basename(app),
         "size": len(data),
-        "md5": hashlib.md5(data).hexdigest(),
+        "md5": hashlib.md5(data).hexdigest(),         # displays before 1.11.0
+        "sha256": hashlib.sha256(data).hexdigest(),
     }
     with open(os.path.join(out_dir, "update.json"), "w", encoding="utf-8") as f:
         json.dump(update, f, indent=2)

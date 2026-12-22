@@ -7,6 +7,7 @@
 #include <mbedtls/base64.h>
 #include "logic/sig.h"
 #include "vectors.h"
+#include "update_keys.h"
 
 using logic::isP256Key;
 using logic::isSha256Hex;
@@ -215,6 +216,19 @@ static void test_key_check() {
   }
 }
 
+// The release keys in firmware/update_keys.h: a bad paste there would leave
+// every display unable to update.
+static void test_built_in_keys() {
+  TEST_ASSERT_EQUAL(2, UPDATE_KEY_COUNT);
+  for (size_t i = 0; i < UPDATE_KEY_COUNT; i++) TEST_ASSERT_TRUE(isP256Key(UPDATE_KEYS[i]));
+  TEST_ASSERT_NOT_EQUAL(0, strcmp(UPDATE_KEY_CURRENT, UPDATE_KEY_NEXT));
+  for (const char* test : {KEY_CURRENT, KEY_NEXT, KEY_UNKNOWN}) {     // never the throwaway test keys
+    TEST_ASSERT_NOT_EQUAL(0, strcmp(UPDATE_KEY_CURRENT, test));
+    TEST_ASSERT_NOT_EQUAL(0, strcmp(UPDATE_KEY_NEXT, test));
+  }
+  TEST_ASSERT_FALSE(sigValid(TEXT, SIG_CURRENT, UPDATE_KEYS, UPDATE_KEY_COUNT));
+}
+
 static int runTests() {
   UNITY_BEGIN();
   RUN_TEST(test_sha256_known_values);
@@ -233,6 +247,7 @@ static int runTests() {
   RUN_TEST(test_other_key_types_never_match);
   RUN_TEST(test_bad_keys_are_skipped);
   RUN_TEST(test_key_check);
+  RUN_TEST(test_built_in_keys);
   return UNITY_END();
 }
 

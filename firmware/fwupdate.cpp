@@ -14,6 +14,8 @@
 #include "ui.h"
 #include "webcfg.h"
 #include "update_roots.h"
+#include "update_keys.h"
+#include "logic/sig.h"
 #include "logic/text.h"
 
 // The core marks a new firmware as good right at boot unless this says
@@ -33,6 +35,7 @@ struct Found {
   char version[24] = "";
   char file[48] = "";
   char md5[33] = "";
+  char sha256[65] = "";            // signed: the download must hash to this
   uint32_t size = 0;
   uint32_t at = 0;
 } s_found;
@@ -124,6 +127,7 @@ void runInstall() {
   LOGF("[update] installing %s from %s\n", s_found.version, fileUrl(s_found.file).c_str());
   ui::otaScreen(0, msg, CMD);
   s_lastErr[0] = '\0';
+  if (!logic::isSha256Hex(s_found.sha256)) return fail("Check for updates first");   // a check failed meanwhile
 
   auto client = makeClient();
   HTTPClient http;
@@ -150,6 +154,7 @@ void runInstall() {
   setTry(s_found.version);
 
   static uint8_t buf[4096];
+  logic::Sha256 hash;
   WiFiClient* in = http.getStreamPtr();
   size_t done = 0;
   uint32_t lastData = millis();
@@ -171,11 +176,21 @@ void runInstall() {
       http.end();
       return fail(Update.errorString());
     }
+    hash.add(buf, n);
     done += n;
     lastData = millis();
     ui::otaScreen((int)((uint64_t)done * 100 / len), msg, CMD);
   }
   http.end();
+  // The signed hash, checked before Update.end() switches to the new firmware:
+  // on a mismatch the display stays on this one.
+  char got[65];
+  hash.hex(got);
+  if (strcmp(got, s_found.sha256) != 0) {
+    Update.abort();
+    LOGF("[update] SHA-256 %s, expected %s\n", got, s_found.sha256);
+    return fail("Download damaged (SHA-256), try again");
+  }
   if (!Update.end()) {             // also checks the MD5
     const bool md5 = Update.getError() == UPDATE_ERROR_MD5;
     return fail(md5 ? "Download damaged (MD5), try again" : Update.errorString());
@@ -242,6 +257,7 @@ Latest check() {
     r.err = "Not on Wi-Fi";
     return r;
   }
+  s_found = Found();               // install() only after a check that worked
   auto client = makeClient();
   HTTPClient http;
   prepare(http);
@@ -274,15 +290,28 @@ Latest check() {
   const char* version = doc["version"] | "";
   const char* file = doc["file"] | "";
   const char* md5 = doc["md5"] | "";
+  const char* sha256 = doc["sha256"] | "";
+  const char* sig = doc["sig"] | "";
   const uint32_t size = doc["size"] | 0;
+  char text[192];
   if (!*version || strlen(version) >= sizeof(s_found.version) || !plainName(file) ||
-      strlen(file) >= sizeof(s_found.file) || !isMd5(md5) || size < 100000 || size > 3UL * 1024 * 1024) {
-    r.err = "Update information incomplete";
+      strlen(file) >= sizeof(s_found.file) || !isMd5(md5) || size < 100000 || size > 3UL * 1024 * 1024 ||
+      !logic::signedText(text, sizeof(text), version, file, size, sha256)) {
+    r.err = *sig ? "Update information incomplete" : "Update information is not signed";
+    return r;
+  }
+  // Signed offline with one of the keys in update_keys.h: whoever can change
+  // the page still can't make this display install anything.
+  if (!logic::sigValid(text, sig, UPDATE_KEYS, UPDATE_KEY_COUNT)) {
+    r.err = *sig ? "Update information has a wrong signature" : "Update information is not signed";
+    LOGF("[update] check: %s\n", r.err.c_str());
     return r;
   }
   r.ok = true;
   r.version = version;
-  r.notes = doc["notes"] | "";
+  // not signed: only ever a link into GitHub
+  const char* notes = doc["notes"] | "";
+  if (strncmp(notes, "https://github.com/", 19) == 0) r.notes = notes;
   r.size = size;
   r.newer = logic::compareVersions(version, FW_VERSION) > 0;
 
@@ -290,9 +319,10 @@ Latest check() {
   strlcpy(s_found.version, version, sizeof(s_found.version));
   strlcpy(s_found.file, file, sizeof(s_found.file));
   strlcpy(s_found.md5, md5, sizeof(s_found.md5));
+  strlcpy(s_found.sha256, sha256, sizeof(s_found.sha256));
   s_found.size = size;
   s_found.at = millis();
-  LOGF("[update] check: latest %s, this is %s\n", version, FW_VERSION);
+  LOGF("[update] check: latest %s (signature good), this is %s\n", version, FW_VERSION);
   return r;
 }
 

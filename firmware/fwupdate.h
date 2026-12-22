@@ -1,11 +1,14 @@
 // Firmware updates from GitHub, started from the settings page (webcfg.*).
 //
 // The release workflow puts update.json next to the browser installer on
-// GitHub Pages: the latest official release, its size and MD5. check() reads
-// it, install() downloads firmware.bin from the same place into the other app
-// slot and restarts. Only HTTPS with the roots in update_roots.h, only the
-// file update.json names, only from UPDATE_URL's folder: the page can ask for
-// "the latest release", nothing else.
+// GitHub Pages: the latest official release, its size, MD5 and SHA-256, and a
+// signature over version, file name, size and SHA-256 (logic/sig.h), made
+// offline with a key from update_keys.h. check() accepts it only with a valid
+// signature; install() downloads firmware.bin from the same place into the
+// other app slot, and switches to it only if it hashes to the signed SHA-256.
+// Only HTTPS with the roots in update_roots.h, only the file update.json
+// names, only from UPDATE_URL's folder: the page can ask for "the latest
+// release", nothing else.
 //
 // A new firmware has to prove itself: it counts as good once it has been on
 // Wi-Fi for UPDATE_CONFIRM_MS. If it crashes before that, or does not get on
