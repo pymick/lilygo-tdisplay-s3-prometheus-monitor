@@ -188,31 +188,70 @@ server's USB port.
 
 ## Making a release
 
+Releases are signed: from 1.11.0 on, displays only install an update whose
+`update.json` carries a signature from one of the public keys in
+[`firmware/update_keys.h`](../firmware/update_keys.h), and only if the
+download hashes to the signed SHA-256. The private keys stay offline with
+the maintainer, never on GitHub, so a release takes one step on your own
+computer between building and publishing.
+
 1. Set `FW_VERSION` in `firmware/settings.h`, and add a section
    `## <version> - <date>` to [`CHANGELOG.md`](../CHANGELOG.md). Commit and push.
 2. Tag the commit and push the tag:
    ```
-   git tag v1.9.0
-   git push origin v1.9.0
+   git tag v1.11.0
+   git push origin v1.11.0
    ```
+   The [Release workflow](../.github/workflows/release.yml) runs the tests,
+   checks that the tag matches `FW_VERSION` and is newer than the latest
+   release, builds the firmware and the installer page, and keeps them as
+   the run's artifact `release-<version>`. It publishes nothing. Its summary
+   shows the SHA-256 of `firmware.bin`.
+3. Download that artifact from the run's page, unzip it, and sign (Git Bash
+   on Windows):
+   ```
+   bash scripts/sign_update.sh sign release/homelab-display-1.11.0-firmware.bin <path to update-current.key>
+   ```
+   It shows the size and SHA-256 (compare them with the run's summary), asks
+   for the key's passphrase, checks the result against `update_keys.h` and
+   prints the signature.
+4. Actions → **Publish release** → *Run workflow*. Under *Use workflow from*
+   pick the tag (Tags tab), paste the signature, run. The
+   [Publish workflow](../.github/workflows/publish.yml) takes the files of
+   step 2's run, checks the signature again, creates the GitHub Release with
+   the notes from the changelog, and puts the firmware and the signed
+   `update.json` on the installer page.
 
-The [Release workflow](../.github/workflows/release.yml) checks that the tag
-matches `FW_VERSION`, builds the firmware, creates the GitHub Release with
-the notes from the changelog, and puts the firmware on the installer page.
-A tag with a dash (`v1.9.0-beta.1`) becomes a pre-release and leaves the
+A tag with a dash (`v1.12.0-beta.1`) becomes a pre-release and leaves the
 installer page alone.
 
-The installer page also gets `update.json` (version, size, MD5 of
-`firmware.bin`): once the Pages deploy is through, displays offer the new
-release under *Check for updates*. Release builds look for it on their own
-repository's page, so a fork's releases update the fork's displays.
+Once the Pages deploy is through, displays offer the new release under
+*Check for updates*. Release builds look for `update.json` on their own
+repository's page, so a fork's releases update the fork's displays; a fork
+that publishes releases puts its own public keys in `update_keys.h`.
 
-Every release has two files for other tools:
+**Keys.** There are two key pairs: *current* signs every release, *next*
+is a spare that displays already trust. If *current* is lost or leaks, sign
+with *next*, and ship a release whose `update_keys.h` has a new spare. If
+both are lost, displays can only be updated over USB. To make a key pair
+(asks for a passphrase):
+
+```
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -aes-256-cbc -out update-current.key
+openssl pkey -in update-current.key -pubout -out update-current.pub
+```
+
+Only the `.pub` file goes into `update_keys.h` (the unit tests check that
+both keys there are valid P-256 keys). Keep each `.key` file and its
+passphrase in two offline places.
+
+Every release has these files for other tools:
 
 | File | Use |
 |---|---|
 | `homelab-display-<version>-factory.bin` | Fresh install with any ESP32 flashing tool, at offset `0x0`, e.g. `esptool.py --chip esp32s3 write_flash 0x0 homelab-display-1.9.0-factory.bin`. Blanks the settings. |
 | `homelab-display-<version>-firmware.bin` | The app alone, for updates over Wi-Fi. Keeps the settings. |
+| `SHA256SUMS` | Checksums of both. `gh attestation verify <file> -R <owner>/<repo>` shows which workflow run built a file. |
 
 **Trying the installer page before a release:** build, copy
 `web/index.html` into `.pio/build/t-display-s3/flasher/`, and serve that

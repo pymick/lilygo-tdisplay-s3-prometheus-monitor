@@ -1,25 +1,25 @@
-# Publishes a release when a version tag is pushed:
+# Builds a release when a version tag is pushed, and stops there:
 #
-#   git tag v1.5.0
-#   git push origin v1.5.0
+#   git tag v1.11.0
+#   git push origin v1.11.0
 #
-# 0. runs the unit tests and static analysis (job "checks", read-only, on
-#    its own runner: nothing it downloads runs next to the release token),
-# 1. checks that the tag matches FW_VERSION in firmware/settings.h,
+# 0. runs the unit tests and static analysis (job "checks"),
+# 1. checks that the tag matches FW_VERSION in firmware/settings.h and is
+#    newer than the latest release,
 # 2. builds the generic firmware (user_config.h is never in the repository),
-# 3. creates the GitHub Release: factory.bin and firmware.bin, with the notes
-#    from the matching "## <version>" section of CHANGELOG.md,
-# 4. publishes the browser installer (web/index.html plus this firmware) to
-#    GitHub Pages. Pre-releases (tags with a dash, v1.6.0-beta.1) skip this.
-#    update.json there is what displays check for "Check for updates" on their
-#    settings page, so a pre-release never reaches them either. The firmware
-#    is built to look for it on this repository's own page (a fork updates
-#    from the fork).
+#    the release files and the installer page, and keeps them as the
+#    artifact "release-<version>" of this run (30 days),
+# 3. attests their build provenance (gh attestation verify).
 #
-# A published release can't be changed (immutable releases are on). If the
-# run fails before "Create the GitHub Release", fix the cause and re-run the
-# workflow; if only the pages job failed, re-run just that job. Anything
-# else: release a patch version.
+# Nothing is published yet. Displays from 1.11.0 on only install updates
+# signed with a key from firmware/update_keys.h, and that key is never on
+# GitHub: download the artifact, sign it on your computer
+# (scripts/sign_update.sh), then run "Publish release" (publish.yml) on the
+# tag with the signature. docs/BUILDING.md, "Making a release", has the steps.
+#
+# None of these jobs can change the repository: the token is read-only.
+# Building and attesting run on separate runners, so nothing the build
+# downloads runs next to the attestation token.
 #
 # Supply chain: actions are pinned by commit SHA (Dependabot proposes
 # updates), PlatformIO and its dependencies by hash
@@ -63,13 +63,11 @@ jobs:
       - name: Static analysis
         run: pio check -e t-display-s3 --fail-on-defect=high
 
-  release:
+  build:
     needs: checks
     runs-on: ubuntu-latest
-    permissions:
-      contents: write                       # create the release
     outputs:
-      prerelease: ${{ steps.version.outputs.prerelease }}
+      fw: ${{ steps.version.outputs.fw }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,7 +82,24 @@ jobs:
             exit 1
           fi
           echo "fw=$fw" >> "$GITHUB_OUTPUT"
-          case "$fw" in *-*) echo "prerelease=true" ;; *) echo "prerelease=false" ;; esac >> "$GITHUB_OUTPUT"
+
+      # A tag older than the latest release would build a downgrade (pre-releases don't count)
+      - name: Newer than the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FW: ${{ steps.version.outputs.fw }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '[.[] | select(.draft | not) | select(.prerelease | not) | .tag_name | ltrimstr("v")] | .[]' |
+            sort -V | tail -n 1)
+          echo "latest release: ${latest:-none}"
+          if [ -n "$latest" ]; then
+            newest=$(printf '%s\n%s\n' "$latest" "$FW" | sort -V | tail -n 1)
+            if [ "$FW" = "$latest" ] || [ "$newest" != "$FW" ]; then
+              echo "::error::$FW is not newer than the latest release $latest"
+              exit 1
+            fi
+          fi
 
       - name: Release notes from CHANGELOG.md
         env:
@@ -103,6 +118,7 @@ jobs:
           - **From the browser** (Chrome or Edge): $PAGE
           - \`homelab-display-$FW-factory.bin\`: fresh install with any ESP32 flashing tool, at offset 0x0. Blanks the settings.
           - \`homelab-display-$FW-firmware.bin\`: update over Wi-Fi (OTA). Keeps the settings.
+          - \`SHA256SUMS\`: checksums of both. Build provenance: \`gh attestation verify <file> -R $GITHUB_REPOSITORY\`
           EOF
           cat notes.md
 
@@ -126,6 +142,7 @@ jobs:
           mkdir release site
           cp "$b/factory.bin" "release/homelab-display-$FW-factory.bin"
           cp "$b/firmware.bin" "release/homelab-display-$FW-firmware.bin"
+          (cd release && sha256sum -- * > SHA256SUMS)
           cp web/index.html site/
           cp "$b"/flasher/* site/
           # ESP Web Tools, served from this page instead of a CDN. To update:
@@ -139,35 +156,47 @@ jobs:
           # the settings page links "What is new" to the release
           jq --arg n "https://github.com/$GITHUB_REPOSITORY/releases/tag/$GITHUB_REF_NAME" '. + {notes: $n}' \
             site/update.json > update.json && mv update.json site/update.json
-          cat site/update.json
+          cat site/update.json release/SHA256SUMS
           ls -l release site
 
-      - name: Create the GitHub Release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FW: ${{ steps.version.outputs.fw }}
-          PRE: ${{ steps.version.outputs.prerelease }}
-        run: |
-          flags=()
-          [ "$PRE" = "true" ] && flags+=(--prerelease)
-          gh release create "$GITHUB_REF_NAME" release/* --verify-tag \
-            --title "Homelab Display $FW" --notes-file notes.md "${flags[@]}"
-
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: site
+          name: release-${{ steps.version.outputs.fw }}
+          path: |
+            release/
+            site/
+            notes.md
+          retention-days: 30
+          if-no-files-found: error
 
-  # The installer page always serves the latest full release
-  pages:
-    needs: release
-    if: needs.release.outputs.prerelease == 'false'
+      - name: Next steps
+        env:
+          FW: ${{ steps.version.outputs.fw }}
+        run: |
+          bin="release/homelab-display-$FW-firmware.bin"
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## $FW is built, not published
+
+          \`homelab-display-$FW-firmware.bin\`: $(stat -c %s "$bin") bytes, SHA-256 \`$(sha256sum "$bin" | cut -c1-64)\`
+
+          1. Download the artifact **release-$FW** below and unzip it.
+          2. On your computer: \`bash scripts/sign_update.sh sign release/homelab-display-$FW-firmware.bin <your key>\`.
+             It must show the SHA-256 above.
+          3. Actions → **Publish release** → Run workflow, *Use workflow from*: tag **$GITHUB_REF_NAME**, paste the signature.
+          EOF
+
+  attest:
+    needs: build
     runs-on: ubuntu-latest
     permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+      contents: read
+      id-token: write                       # sign the attestation (Sigstore)
+      attestations: write                   # store it with the repository
     steps:
-      - id: deploy
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ needs.build.outputs.fw }}
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release/*.bin

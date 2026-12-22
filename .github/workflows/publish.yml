@@ -1,0 +1,129 @@
+# Publishes a release that the Release workflow (release.yml) built, once it
+# is signed. Run it by hand: Actions -> Publish release -> Run workflow,
+# "Use workflow from" = the tag (Tags tab), signature = what
+# scripts/sign_update.sh printed (docs/BUILDING.md, "Making a release").
+#
+# 1. takes the files from the successful Release run of this tag (the
+#    artifact), not from a new build: the signature covers those bytes,
+# 2. checks the signature against firmware/update_keys.h of the tag, with
+#    the same script that made it, and that update.json describes exactly
+#    this firmware,
+# 3. creates the GitHub Release with the notes from CHANGELOG.md (immutable
+#    once published),
+# 4. publishes the browser installer and the signed update.json on GitHub
+#    Pages. Pre-releases (tags with a dash, v1.12.0-beta.1) skip this, so
+#    displays never see them. The firmware looks for update.json on this
+#    repository's own page (a fork updates from the fork, with its own keys).
+#
+# If the run fails before "Create the GitHub Release", fix the cause and run
+# it again. If only the pages job failed, re-run just that job.
+name: Publish release
+
+on:
+  workflow_dispatch:
+    inputs:
+      sig:
+        description: "Signature (the line scripts/sign_update.sh printed)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write                       # create the release
+      actions: read                         # the Release run's artifact
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Version
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "::error::Run this on the release tag: Use workflow from -> Tags -> v..."
+            exit 1
+          fi
+          fw=$(grep -oP '#define FW_VERSION "\K[^"]+' firmware/settings.h)
+          if [ "v$fw" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match FW_VERSION \"$fw\" in firmware/settings.h"
+            exit 1
+          fi
+          echo "fw=$fw" >> "$GITHUB_OUTPUT"
+          case "$fw" in *-*) echo "prerelease=true" ;; *) echo "prerelease=false" ;; esac >> "$GITHUB_OUTPUT"
+
+      - name: Files from the Release run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FW: ${{ steps.version.outputs.fw }}
+        run: |
+          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml --event push \
+            --branch "$GITHUB_REF_NAME" --status success --limit 5 --json databaseId,headSha \
+            --jq ".[] | select(.headSha == \"$GITHUB_SHA\") | .databaseId" | head -n 1)
+          if [ -z "$run" ]; then
+            echo "::error::No successful Release run for $GITHUB_REF_NAME ($GITHUB_SHA). Push the tag first and wait for it."
+            exit 1
+          fi
+          echo "Release run $run"
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "release-$FW" --dir files
+          (cd files/release && sha256sum -c SHA256SUMS)
+          ls -l files/release files/site
+
+      - name: Check the signature
+        env:
+          FW: ${{ steps.version.outputs.fw }}
+          SIG: ${{ inputs.sig }}
+        run: |
+          SIG=$(printf '%s' "$SIG" | tr -d '[:space:]')
+          if ! [[ $SIG =~ ^[A-Za-z0-9+/]+=*$ ]] || [ ${#SIG} -gt 200 ]; then
+            echo "::error::That is not a signature from scripts/sign_update.sh"
+            exit 1
+          fi
+          cmp "files/release/homelab-display-$FW-firmware.bin" files/site/firmware.bin
+          bin=files/site/firmware.bin
+          jq -e --arg v "$FW" --arg s "$(sha256sum "$bin" | cut -c1-64)" --argjson n "$(stat -c %s "$bin")" \
+            '.version == $v and .file == "firmware.bin" and .sha256 == $s and .size == $n' files/site/update.json
+          bash scripts/sign_update.sh verify "$bin" "$FW" "$SIG"
+          jq --arg s "$SIG" '. + {sig: $s}' files/site/update.json > update.json
+          mv update.json files/site/update.json
+          cat files/site/update.json
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FW: ${{ steps.version.outputs.fw }}
+          PRE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          flags=()
+          [ "$PRE" = "true" ] && flags+=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" files/release/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Homelab Display $FW" --notes-file files/notes.md "${flags[@]}"
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: files/site
+
+  # The installer page always serves the latest full release
+  pages:
+    needs: publish
+    if: needs.publish.outputs.prerelease == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

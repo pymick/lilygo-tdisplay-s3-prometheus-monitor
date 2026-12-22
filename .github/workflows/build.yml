@@ -48,6 +48,17 @@ jobs:
           PLATFORMIO_BUILD_FLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
         run: pio test -e native
 
+      # The signing script and the firmware (test_sig checks it against TEXT) must sign the same text
+      - name: Signing script matches the firmware
+        run: |
+          want=$(sed -n 's/^static const char TEXT\[\] = "\(.*\)";$/\1/p' test/test_sig/vectors.h)
+          got=$(bash scripts/sign_update.sh text 1.11.0 homelab-display-1.11.0-firmware.bin 1234567 \
+            ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad)
+          if [ -z "$want" ] || [ "$got" != "$want" ]; then
+            echo "::error::sign_update.sh signs \"$got\", the firmware expects \"$want\""
+            exit 1
+          fi
+
       # The generic firmware comes first and is copied aside: the second
       # build reuses the build folder and would overwrite it.
       - name: Build the generic firmware
