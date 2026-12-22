@@ -27,6 +27,7 @@ enum class Stage : uint8_t {
 void start(bool withTimeout);   // open the hotspot; withTimeout: close after a while if unused
 void loop();                    // call every loop() while active()
 bool active();
+bool openedByUser();            // from the menu or the console; not because Wi-Fi isn't set up
 // Wi-Fi set over USB instead (Improv, improv.*): the display shows the
 // attempt, and on success the hotspot closes without a restart.
 void usbJoining(const char* ssid);

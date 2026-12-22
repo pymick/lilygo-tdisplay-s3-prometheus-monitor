@@ -27,7 +27,8 @@ firmware/                 the firmware (PlatformIO src_dir)
   night_savers.h          the night animations
   buttons.cpp/.h          debounced short / long press
   logic/                  pure code without Arduino (versions, names, node map,
-                          colours, Improv packets): also builds on a computer
+                          colours, Improv packets, update signatures, the
+                          new firmware's trial): also builds on a computer
 test/                     unit tests for firmware/logic/ (pio test -e native)
 scripts/
   merge_bin.py            build step: factory.bin, installer files, update.json
@@ -92,7 +93,8 @@ pio test -e device-test                     # signature tests on the display (US
 
 - **Unit tests** cover `firmware/logic/`: version comparison, node map and
   colour parsing, machine names, the Improv packet reader (with a
-  random-input run) and the update signature check. Code there must not
+  random-input run), the update signature check and the trial of a new
+  firmware (when it is kept, when it gives up). Code there must not
   include Arduino or ESP-IDF headers (mbedtls is fine); keep the Arduino side
   (`String`, `Serial`, Wi-Fi) in the module that calls it. `pio test` needs a
   C++ compiler on the PATH: gcc or clang (Linux, macOS with the Xcode command
@@ -152,8 +154,11 @@ OTA_PASSWORD=your-ota-password pio run -e ota -t upload
 
 This uses `homelab-display.local`. If mDNS doesn't work on your network, add
 `--upload-port 192.168.x.y`. The display shows a progress bar and restarts.
-A new build has to prove itself like an update from GitHub: it counts as
-good after 30 s on Wi-Fi, or the display goes back to the previous one.
+A new build is on trial like an update from GitHub: it is kept after 30 s on
+Wi-Fi and, if Prometheus answered before the upload, an answer from
+Prometheus. If it hasn't managed that within 5 minutes, crashes, restarts, or
+its `loop()` stands still for 60 s, the display goes back to the previous
+one. ArduinoOTA only listens again once the new build is kept.
 
 Installing the official release from the settings page turns ArduinoOTA off
 again (the release doesn't contain it). To get back, flash your build over

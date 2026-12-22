@@ -394,7 +394,7 @@ void loop() {
 }
 
 void restartKeepingPage() {
-  fwupdate::markGood();   // someone is using the page: a new firmware works
+  fwupdate::beforeRestart();
   if (s_open) arm();
   LOGF("[web] restarting\n");
   delay(100);

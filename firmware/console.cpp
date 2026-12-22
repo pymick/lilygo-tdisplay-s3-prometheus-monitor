@@ -108,7 +108,7 @@ void run(char* line) {
     Serial.println("erasing all settings and the saved Wi-Fi, then restarting");
     Serial.flush();
     prom::pause(true);
-    fwupdate::markGood();                     // a restart must not roll back a new firmware
+    fwupdate::beforeRestart();
     WiFi.mode(WIFI_OFF);
     const esp_err_t err = nvs_flash_erase();
     if (err != ESP_OK) Serial.printf("erase failed: %s\n", esp_err_to_name(err));
@@ -120,7 +120,7 @@ void run(char* line) {
     portal::start(true);
   } else if (!strcmp(cmd, "reboot")) {
     Serial.println("rebooting");
-    fwupdate::markGood();
+    fwupdate::beforeRestart();
     Serial.flush();
     delay(100);
     ESP.restart();

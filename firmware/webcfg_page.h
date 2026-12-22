@@ -428,8 +428,9 @@ function install(ver) {
 }
 
 // The display is busy downloading, then restarts: ask until it answers again
-// Then the new version is on probation: it counts once it has run on Wi-Fi
-// for a bit (or the display goes back to the old one, and says so).
+// Then the new version is on trial: it is kept once it has shown it works
+// (Wi-Fi, Prometheus, an update check), or the display goes back to the old
+// one and says so.
 function waitUpdated(ver, from) {
   var tries = 0;
   function attempt() {
@@ -437,7 +438,7 @@ function waitUpdated(ver, from) {
       var u = s.update || {};
       if (s.fw === from && !u.err && !u.back) return again();   // answered before the download began
       if (s.fw === ver && u.trial) {
-        overlay('Installed ' + esc(ver) + '.<br>Making sure it runs well, about 30 seconds...');
+        overlay('Installed ' + esc(ver) + '.<br>Making sure it runs well, up to a minute...');
         return again();
       }
       S = s; closesAt = Date.now() + s.left * 1000; build(); tick();

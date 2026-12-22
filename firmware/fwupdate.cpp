@@ -8,15 +8,18 @@
 #include <ArduinoJson.h>
 #include <esp_ota_ops.h>
 #include "settings.h"
+#include "cfg.h"
 #include "net.h"
 #include "portal.h"
 #include "improv.h"
+#include "prometheus.h"
 #include "ui.h"
 #include "webcfg.h"
 #include "update_roots.h"
 #include "update_keys.h"
 #include "logic/sig.h"
 #include "logic/text.h"
+#include "logic/trial.h"
 
 // The core marks a new firmware as good right at boot unless this says
 // "later". Then fwupdate::loop() decides (see fwupdate.h).
@@ -24,8 +27,11 @@ extern "C" bool verifyRollbackLater() { return true; }
 
 namespace {
 
-bool s_probation = false;          // new firmware, not confirmed yet
-uint32_t s_onWifiSince = 0;
+using Step = logic::Trial::Step;
+
+volatile bool s_probation = false; // new firmware, not confirmed yet (read by watchTask too)
+volatile uint32_t s_beat = 0;      // millis() of the last loop(), for watchTask
+logic::Trial s_trial;              // what the new firmware still has to show
 char s_rolledBack[24] = "";
 char s_lastErr[96] = "";
 
@@ -44,31 +50,84 @@ uint32_t s_installAt = 0;          // install at this millis() (0 = no)
 const uint32_t FOUND_VALID_MS = 15UL * 60UL * 1000UL;
 const char* const CMD = "update --from github";   // the progress screen's command line
 
-// The NVS key "try" holds the version being installed, from the download
-// until the new firmware is confirmed. Still there at boot, but the firmware
-// running is a different one: the new one did not work out.
-void setTry(const char* v) {
+// NVS "fwupd", from just before the switch until the new firmware is kept or
+// given up:
+//   "try"  the version being installed from GitHub (only that path writes
+//          it). Still there at boot, but this firmware is a different one:
+//          the new one did not work out.
+//   "prom" Prometheus answered when the switch was made. Only then does the
+//          new firmware have to get an answer too: a Prometheus that was down
+//          anyway is not its fault.
+void saveState(const char* tryVersion) {
   Preferences p;
   if (!p.begin("fwupd", false)) return;
-  if (v && *v) p.putString("try", v);
+  if (tryVersion && *tryVersion) p.putString("try", tryVersion);
   else if (p.isKey("try")) p.remove("try");
+  p.putBool("prom", prom::online());
   p.end();
 }
 
-String getTry() {
+void clearState() {
   Preferences p;
-  if (!p.begin("fwupd", false)) return "";
-  const String v = p.isKey("try") ? p.getString("try", "") : "";
+  if (!p.begin("fwupd", false)) return;
+  if (p.isKey("try")) p.remove("try");
+  if (p.isKey("prom")) p.remove("prom");
   p.end();
-  return v;
 }
 
-void confirm(const char* why) {
+struct State {
+  String tried;        // "" = not installed from GitHub
+  bool hasProm = false;
+  bool prom = false;
+};
+
+State loadState() {
+  State s;
+  Preferences p;
+  if (!p.begin("fwupd", false)) return s;
+  if (p.isKey("try")) s.tried = p.getString("try", "");
+  s.hasProm = p.isKey("prom");
+  s.prom = s.hasProm && p.getBool("prom", false);
+  p.end();
+  return s;
+}
+
+void confirm() {
   if (!s_probation) return;
   s_probation = false;
   esp_ota_mark_app_valid_cancel_rollback();
-  setTry(nullptr);
-  LOGF("[update] firmware %s confirmed (%s)\n", FW_VERSION, why);
+  clearState();
+  const logic::TrialRules& r = s_trial.rules();
+  LOGF("[update] firmware %s kept: on Wi-Fi%s%s\n", FW_VERSION, r.needProm ? ", Prometheus answered" : "",
+       r.needCheck ? ", update check worked" : "");
+}
+
+void giveUp() {
+  char missing[64] = "";
+  if (!s_trial.wifiShown()) strlcat(missing, ", Wi-Fi", sizeof(missing));
+  if (!s_trial.promShown()) strlcat(missing, ", an answer from Prometheus", sizeof(missing));
+  if (!s_trial.checkShown()) strlcat(missing, ", a working update check", sizeof(missing));
+  LOGF("[update] new firmware still without %s after %lu s: going back to the old one\n",
+       missing[0] ? missing + 2 : "steady Wi-Fi", (unsigned long)(UPDATE_GIVE_UP_MS / 1000));
+  delay(100);
+  esp_ota_mark_app_invalid_rollback_and_reboot();
+}
+
+// While on trial: if loop() stands still (a hang, a deadlock), nothing in
+// loop() can give up, so this task does. The settings page and the update
+// check bump s_beat while they block. Ends once the firmware is kept.
+void watchTask(void*) {
+  while (s_probation) {
+    const uint32_t beat = s_beat;
+    if (millis() - beat >= UPDATE_HANG_MS) {
+      LOGF("[update] new firmware stood still for %lu s: going back to the old one\n",
+           (unsigned long)(UPDATE_HANG_MS / 1000));
+      delay(100);
+      esp_ota_mark_app_invalid_rollback_and_reboot();
+    }
+    vTaskDelay(pdMS_TO_TICKS(1000));
+  }
+  vTaskDelete(nullptr);
 }
 
 bool isHttps(const char* url) { return strncmp(url, "https://", 8) == 0; }
@@ -79,6 +138,7 @@ std::unique_ptr<WiFiClient> makeClient() {
   if (isHttps(UPDATE_URL)) {
     auto* c = new WiFiClientSecure();
     c->setCACert(UPDATE_ROOTS);
+    c->setHandshakeTimeout(15);    // seconds (default 120): a check stays well under UPDATE_HANG_MS
     return std::unique_ptr<WiFiClient>(c);
   }
   return std::unique_ptr<WiFiClient>(new WiFiClient());
@@ -113,7 +173,7 @@ bool isMd5(const char* s) {
 
 void fail(const char* msg) {
   strlcpy(s_lastErr, msg, sizeof(s_lastErr));
-  setTry(nullptr);
+  clearState();
   LOGF("[update] failed: %s\n", msg);
   ui::otaScreen(-1, msg, CMD);
   delay(4000);                     // long enough to read; the loop redraws afterwards
@@ -151,7 +211,7 @@ void runInstall() {
     return fail(Update.errorString());
   }
   Update.setMD5(s_found.md5);
-  setTry(s_found.version);
+  saveState(s_found.version);
 
   static uint8_t buf[4096];
   logic::Sha256 hash;
@@ -208,41 +268,67 @@ void begin() {
   const esp_partition_t* run = esp_ota_get_running_partition();
   esp_ota_img_states_t st;
   s_probation = run && esp_ota_get_state_partition(run, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY;
-  const String tried = getTry();
+  const State saved = loadState();
   if (s_probation) {
-    LOGF("[update] new firmware: counts as good after %lu s on Wi-Fi\n", (unsigned long)(UPDATE_CONFIRM_MS / 1000));
-  } else if (tried.length()) {
-    if (tried != FW_VERSION) {
-      strlcpy(s_rolledBack, tried.c_str(), sizeof(s_rolledBack));
-      LOGF("[update] %s did not work out, back on %s\n", s_rolledBack, FW_VERSION);
-    }
-    setTry(nullptr);
+    // What worked before the switch has to work now. Installed from GitHub:
+    // it must still reach GitHub, or it could never be updated again.
+    logic::TrialRules r;
+    r.needCheck = saved.tried.length() > 0 && enabled();
+    r.needProm = cfg.promHost[0] && (!saved.hasProm || saved.prom);   // not known (older firmware): yes
+    r.confirmMs = UPDATE_CONFIRM_MS;
+    r.giveUpMs = UPDATE_GIVE_UP_MS;
+    s_trial = logic::Trial(r);
+    s_beat = millis();
+    if (xTaskCreatePinnedToCore(watchTask, "trial", 4096, nullptr, 1, nullptr, 0) != pdPASS)
+      LOGF("[update] no task to watch loop(): a hang is only caught by a power cycle\n");
+    LOGF("[update] new firmware on trial: kept after %lu s on Wi-Fi%s%s; else back to the old one "
+         "after %lu s, or when loop() stands still for %lu s\n",
+         (unsigned long)(UPDATE_CONFIRM_MS / 1000), r.needProm ? ", an answer from Prometheus" : "",
+         r.needCheck ? ", a working update check" : "", (unsigned long)(UPDATE_GIVE_UP_MS / 1000),
+         (unsigned long)(UPDATE_HANG_MS / 1000));
+    return;
   }
+  if (saved.tried.length() && saved.tried != FW_VERSION) {
+    strlcpy(s_rolledBack, saved.tried.c_str(), sizeof(s_rolledBack));
+    LOGF("[update] %s did not work out, back on %s\n", s_rolledBack, FW_VERSION);
+  }
+  if (saved.tried.length() || saved.hasProm) clearState();
 }
 
 void loop() {
   const uint32_t now = millis();
+  s_beat = now;
   if (s_installAt && (int32_t)(now - s_installAt) >= 0) {
     s_installAt = 0;
     runInstall();
   }
   if (!s_probation) return;
-  if (net::connected()) {
-    if (!s_onWifiSince) s_onWifiSince = now ? now : 1;
-    if (now - s_onWifiSince >= UPDATE_CONFIRM_MS) confirm("on Wi-Fi");
-  } else {
-    s_onWifiSince = 0;
-  }
-  // No Wi-Fi for minutes after an update over Wi-Fi: most likely the new
-  // firmware's fault. (Not while someone is setting Wi-Fi up.)
-  if (s_probation && now >= UPDATE_GIVE_UP_MS && !portal::active() && !improv::busy()) {
-    LOGF("[update] new firmware did not get on Wi-Fi, going back to the old one\n");
-    delay(100);
-    esp_ota_mark_app_invalid_rollback_and_reboot();
+  // Someone setting up Wi-Fi (a hotspot they opened, or over USB) stops the
+  // clock. A hotspot that opened because the Wi-Fi settings are gone doesn't.
+  const bool paused = portal::openedByUser() || improv::busy();
+  switch (s_trial.step(now, net::connected(), prom::online(), paused)) {
+    case Step::Confirm:
+      confirm();
+      break;
+    case Step::RunCheck: {
+      LOGF("[update] trial: checking for updates\n");
+      const Latest l = check();    // tells s_trial; blocks 1-5 s, at most once a minute
+      if (!l.ok) LOGF("[update] trial: %s, trying again in a minute\n", l.err.c_str());
+      break;
+    }
+    case Step::GiveUp:
+      giveUp();
+      break;
+    case Step::Wait:
+      break;
   }
 }
 
-void markGood() { confirm("restart by hand"); }
+void beforeRestart() {
+  if (s_probation) LOGF("[update] restart before %s was kept: the old firmware starts again\n", FW_VERSION);
+}
+
+void recordWhatWorks() { saveState(nullptr); }
 
 bool enabled() { return UPDATE_URL[0] != '\0'; }
 bool onProbation() { return s_probation; }
@@ -258,6 +344,7 @@ Latest check() {
     return r;
   }
   s_found = Found();               // install() only after a check that worked
+  s_beat = millis();               // blocks the loop: tell watchTask (also from the settings page)
   auto client = makeClient();
   HTTPClient http;
   prepare(http);
@@ -279,6 +366,7 @@ Latest check() {
     r.err = "Update information too large";
     return r;
   }
+  s_beat = millis();               // connect + TLS + headers: up to 40 s, the body up to 15 s
   const String body = http.getString();
   http.end();
 
@@ -322,11 +410,18 @@ Latest check() {
   strlcpy(s_found.sha256, sha256, sizeof(s_found.sha256));
   s_found.size = size;
   s_found.at = millis();
+  if (s_probation) s_trial.checkDone(true);   // this firmware can still be updated
   LOGF("[update] check: latest %s (signature good), this is %s\n", version, FW_VERSION);
   return r;
 }
 
 bool install(String& err) {
+  // On top of a firmware that isn't kept yet, the bootloader would have no
+  // good one left to go back to
+  if (s_probation) {
+    err = "The new firmware is still on trial, try again in a minute";
+    return false;
+  }
   if (!s_found.newer || !s_found.at || millis() - s_found.at > FOUND_VALID_MS) {
     err = "Check for updates first";
     return false;

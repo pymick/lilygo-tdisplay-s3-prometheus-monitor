@@ -291,7 +291,7 @@ void loop() {
   }
   if (s_stage == Stage::Saved && (int32_t)(now - s_restartAt) >= 0) {
     LOGF("[setup] restarting\n");
-    fwupdate::markGood();                // someone just used the hotspot
+    fwupdate::beforeRestart();
     delay(100);
     ESP.restart();
   }
@@ -309,6 +309,8 @@ void usbJoinFailed() {
   s_usbJoin = false;
   s_stage = Stage::Failed;
 }
+
+bool openedByUser() { return s_active && s_timeoutMs != 0; }   // start(true): menu, console
 
 void close() {
   if (!s_active) return;

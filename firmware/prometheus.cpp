@@ -121,7 +121,7 @@ volatile bool s_probeNow = false;
 volatile bool s_paused = false;
 
 uint8_t s_promFails = 0;
-bool s_promOnline = false;
+volatile bool s_promOnline = false;   // also read by the loop task (online())
 double s_promTime = 0;         // server timestamp of the last result
 uint32_t s_promTimeMs = 0;     // millis() when it was received
 volatile uint32_t s_largest = 0;   // largest answer so far, bytes (settings page)
@@ -677,6 +677,7 @@ void begin() {
 
 void requestRefresh() { s_refreshNow = true; }
 uint32_t largestResponse() { return s_largest; }
+bool online() { return s_promOnline; }
 void pause(bool paused) { s_paused = paused; }
 
 }  // namespace prom

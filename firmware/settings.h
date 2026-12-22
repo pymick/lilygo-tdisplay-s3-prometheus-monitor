@@ -219,11 +219,16 @@ static_assert(sizeof(OTA_PASSWORD) == 1 || sizeof(OTA_PASSWORD) > OTA_PASS_MIN,
 #ifndef UPDATE_URL
   #define UPDATE_URL "https://pymick.github.io/lilygo-tdisplay-s3-prometheus-monitor/update.json"
 #endif
+// A new firmware's trial (fwupdate.h): kept once it has been on Wi-Fi this
+// long, Prometheus answered and an update check worked ...
 #ifndef UPDATE_CONFIRM_MS
-  #define UPDATE_CONFIRM_MS 30000    // a new firmware counts as good after this long on Wi-Fi
+  #define UPDATE_CONFIRM_MS 30000
 #endif
 #ifndef UPDATE_GIVE_UP_MS
   #define UPDATE_GIVE_UP_MS (5UL * 60UL * 1000UL)     // ... else it goes back to the old one after this
+#endif
+#ifndef UPDATE_HANG_MS
+  #define UPDATE_HANG_MS 60000       // ... or as soon as loop() has stood still this long
 #endif
 #ifndef BOOT_SCREEN_MAX_MS
   #define BOOT_SCREEN_MAX_MS 20000   // leave the boot screen even without Wi-Fi

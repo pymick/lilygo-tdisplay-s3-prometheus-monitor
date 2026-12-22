@@ -9,10 +9,12 @@
 #include "ui.h"
 #include "portal.h"
 #include "improv.h"
+#include "fwupdate.h"
 
 namespace {
 
 bool s_wasConnected = false;
+bool s_otaWanted = false;     // (re)start the OTA listener once the firmware is kept
 bool s_everConnected = false;
 volatile bool s_otaActive = false;
 uint32_t s_lostAt = 0;        // millis() when the connection was lost (or boot)
@@ -52,6 +54,7 @@ void startOta() {
         ui::otaScreen(total ? (int)((uint64_t)done * 100 / total) : 0, "Receiving firmware");
       })
       .onEnd([]() {
+        fwupdate::recordWhatWorks();  // what the new firmware's trial asks for
         LOGF("[ota] done, rebooting\n");
         ui::otaScreen(100, "Done - rebooting");
       })
@@ -80,7 +83,7 @@ void onConnected() {
     // (the core keeps these pointers; cfg never changes while running)
     configTzTime(cfg.tz, cfg.ntp1, cfg.ntp2[0] ? cfg.ntp2 : nullptr);
   }
-  startOta();
+  s_otaWanted = true;              // see net::loop()
   prom::requestRefresh();          // fetch fresh data right away
 }
 
@@ -143,6 +146,12 @@ void loop() {
   }
 
   if (up) {
+    // Not while a new firmware is on trial: an upload on top of it would
+    // leave the bootloader no good firmware to go back to
+    if (s_otaWanted && !fwupdate::onProbation()) {
+      s_otaWanted = false;
+      startOta();
+    }
 #if ENABLE_ARDUINO_OTA
     if (s_otaStarted) ArduinoOTA.handle();
 #endif
