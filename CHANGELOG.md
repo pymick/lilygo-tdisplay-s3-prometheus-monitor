@@ -3,11 +3,7 @@
 All notable changes to the firmware. Versions follow `FW_VERSION` in
 `settings.h`; each release on GitHub is tagged `v<version>`.
 
-## 1.11.0-rc.1 - 2026-12-22
-
-**Pre-release**, to test the new release process. Displays don't find it:
-*Check for updates* keeps offering the latest release. Installed by hand,
-its own update check says "not signed" until 1.11.0 is out.
+## 1.11.0 - 2026-12-23
 
 - **Security: updates are signed.** The display only installs an update
   whose description is signed with the project's key. That key never
