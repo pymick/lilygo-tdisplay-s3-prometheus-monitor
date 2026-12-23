@@ -72,7 +72,7 @@ check_sig() {
 }
 
 file_size() { wc -c < "$1" | tr -d ' '; }
-file_sha() { sha256sum "$1" | cut -c1-64; }
+file_sha() { sha256sum < "$1" | cut -c1-64; }   # stdin: a name with \ (Windows) would prefix the line with \
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
